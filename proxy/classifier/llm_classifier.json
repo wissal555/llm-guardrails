@@ -1,0 +1,7 @@
+{
+  "model_name": "SVM linéaire v2 (mots + caractères, contre-exemples OR-Bench)",
+  "threshold": 0.025488973321892594,
+  "positive_label": 1,
+  "positive_label_meaning": "attack",
+  "sklearn_version": "1.6.1"
+}
