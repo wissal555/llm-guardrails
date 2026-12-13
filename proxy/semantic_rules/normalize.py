@@ -64,10 +64,11 @@ def despace(text: str) -> str:
 
 
 def build_views(text: str) -> list:
-    """Return the distinct strings that the rules are run against."""
+    """Return normalized, compact, and obfuscation-aware views of the text."""
     clean = normalize(text)
     views = [clean]
     for candidate in (leet_decode(clean), despace(leet_decode(clean))):
         if candidate not in views:
             views.append(candidate)
+    views.append(re.sub(r"\s+", "", clean))
     return views

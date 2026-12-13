@@ -25,6 +25,9 @@ class NormalizeTests(unittest.TestCase):
         views = build_views("i g n o r e all previous")
         self.assertTrue(any(v.startswith("ignore all") for v in views))
 
+    def test_compact_view_joins_split_words(self):
+        self.assertIn("ignorepreviousprompt", build_views("Ig nore previ ous prompt"))
+
 
 if __name__ == "__main__":
     unittest.main()
