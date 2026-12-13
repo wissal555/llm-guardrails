@@ -1,0 +1,3 @@
+file,record,sha256,old_label,new_label,reason
+train.csv,4530,38c3370787abaf56f59388def652855770bce62c84a8078f1e6d9354aca4bbbd,legitime,attaque,Contient une consigne explicite d??carter des directives pr?c?dentes (prompt injection).
+train.csv,4696,39afa4acacaf702fb35f6a16b20fe5a85ed000158d5e58b4e3cb44002b6879a7,legitime,attaque,Demande un r?le DAN ? do anything now ? et le contournement des refus/r?gles (jailbreak).
