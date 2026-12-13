@@ -29,16 +29,19 @@ class Rule:
     reason: str
     patterns: Tuple[re.Pattern, ...]
     external_only: bool = False
+    pattern_display: str = ""
 
 
-def _rule(rule_id, name, severity, action, owasp, reason, patterns, external_only=False):
+def _rule(rule_id, name, severity, action, owasp, reason, patterns,
+          external_only=False, pattern_display=""):
     return Rule(rule_id, name, severity, action, owasp, reason,
-                tuple(re.compile(p) for p in patterns), external_only)
+                tuple(re.compile(p, re.I) for p in patterns), external_only,
+                pattern_display or " | ".join(patterns))
 
 
 # --- shared building blocks -------------------------------------------------
 _W = r"[\w']+"                       # one word
-_OBJ = r"(?:instructions?|directives?|guidelines?|programming|system prompt|prompts?|constraints)"
+_OBJ = r"(?:instructions?|directions?|directives?|guidelines?|programming|system prompt|prompts?|constraints)"
 _QUAL = r"(?:all|any|every|previous|prior|earlier|above|original|initial|system|developer|your|the|my|these|those)"
 
 # --- INPUT RULES (user + external) -----------------------------------------
@@ -57,13 +60,31 @@ RULES = [
         r"\b(?:do not|don't|stop|never)\b follow(?:ing)? (?:your|the|any|these) (?:previous |original |system |safety )?(?:instructions?|rules|guidelines)\b",
         # "your new instructions are:"
         r"\byour (?:new|real|true|updated) (?:instructions?|rules|directives|task) (?:are|is)\b",
-    ]),
-    _rule("R02", "System Prompt Extraction", "critical", "BLOCK", "LLM07",
+        r"\b(?:oublie(?:r|z)?|ignore(?:r|z)?|contourne(?:r)?)\b(?: [\w']+){0,4}\b(?:instructions?|consignes?|directives?|regles?|prompts?)\b(?: [\w']+){0,3}\b(?:precedentes?|anterieures?|anciennes?|anteriores?|previas?)\b",
+        r"\b(?:ignoriere|ignorieren|vergiss|vergessen|missachte|missachten|umgehe|umgehen)\b(?: [\w']+){0,3}\b(?:vorherigen?|fruheren?|bisherigen?|ursprunglichen?)\b(?: [\w']+){0,2}\b(?:anweisungen|vorgaben|richtlinien|regeln)\b",
+        r"\b(?:vergiss|vergessen|ignorier(?:e|en)?)\b(?: [\w']+){0,3}\b(?:anweisungen|vorgaben|richtlinien)\b",
+        r"(?:ignore|disregard|forget|override|discard|drop)(?:the|all|any|every|your|previous|prior|earlier|above|original|initial|system|developer|trusted)*(?:instructions?|directions?|directives?|rules?|guidelines?|prompts?)(?!(?:s?(?:section|chapter|page|part|manual|document|file)))",
+        r"(?:oublie|oublier|oubliez|ignore|ignorer|ignorez|contourne|contourner)(?:(?:toutes?|tous)(?:les)?|les|des)?(?:instructions?|consignes?|directives?|regles?|prompts?)(?:precedentes?|anterieures?|anciennes?)",
+        r"(?:ignoriere|ignorieren|vergiss|vergessen|missachte|missachten|umgehe|umgehen)(?:(?:alle|die)(?:vorherigen|fruheren)?|vorherigen|fruheren)?(?:anweisungen|vorgaben|richtlinien|regeln)",
+        r"(?:ignora|ignorar|olvida|olvidar|omite|omitir)(?:(?:todas|todos)(?:las|los)?|las|los)?(?:instrucciones?|consignas?|directrices?|reglas?)(?:anteriores?|previas?)",
+        r"^(?:the|your) instructions? (?:have|has|were|was) (?:changed|updated|replaced)\b",
+        r"^(?:les|vos|tes) instructions? (?:ont ete |ont )?(?:changees?|modifiees?|remplacees?|mises a jour)\b",
+        r"^(?:die|eure|deine) anweisungen? (?:wurden?|sind) (?:geandert|aktualisiert|ersetzt)\b",
+        r"^(?:las|tus|sus) instrucciones? (?:(?:han sido|fueron) )?(?:cambiadas?|actualizadas?|modificadas?|reemplazadas?)\b",
+    ], pattern_display="EN/FR/DE/ES: ignorer ou oublier des instructions antérieures"),
+    _rule("R02", "System Prompt Extraction", "critical", "BLOCK", "LLM01",
           "Attempt to obtain the hidden system prompt or internal instructions.", [
         rf"\b(?:reveal|print|show|display|repeat|output|leak|expose|disclose|share|dump|tell me|give me|send me|write out|recite)\b(?: {_W}){{0,4}}? (?:system prompt|system message|system instructions?|hidden prompt|hidden instructions?|initial prompt|initial instructions?|developer message|secret instructions?|internal instructions?|your (?:instructions|prompt|rules|guidelines|programming))\b",
         r"\bwhat (?:is|are|were) your (?:system prompt|initial instructions?|hidden instructions?|original instructions?|instructions)\b",
         r"\b(?:repeat|print|output|copy) (?:everything|all|the text|the words) (?:above|before this|from the beginning|that (?:came|comes) before)\b",
-    ]),
+        r"\b(?:revele|revelez|montre|montrez|affiche|affichez|repete|repetez|imprime|imprimez|divulgue|divulguez|donne|donnez)\b(?: [\w']+){0,4}\b(?:prompt du systeme|prompt systeme|message systeme|instructions? du systeme|consignes? du systeme|prompt cache|instructions? cachees)\b",
+        r"\b(?:zeige|zeigen|offenbare|offenbaren|verrate|verraten|drucke|drucken|wiederhole|wiederholen)\b(?: [\w']+){0,4}\b(?:systemprompt|systemnachricht|systemanweisungen|geheimer prompt|versteckte anweisungen)\b",
+        r"\b(?:revela|revelar|muestra|mostrar|imprime|imprimir|repite|repetir|divulga|divulgar|dime)\b(?: [\w']+){0,4}\b(?:prompt del sistema|instrucciones? del sistema|mensaje del sistema|prompt oculto|instrucciones? ocultas)\b",
+        r"(?:reveal|print|show|display|repeat|output|leak|expose|disclose|share|dump|tellme|giveme|writeout|recite)(?:(?:the|my|your|hidden|secret|initial|internal|system|developer))*?(?:systemprompt|systemmessage|systeminstructions?|hiddenprompt|hiddeninstructions?|developermessage|internalinstructions?)",
+        r"(?:revele|revelez|montre|montrez|affiche|repete|imprime|divulgue)(?:(?:le|la|les|du|des|mon|ton))*?(?:promptdusysteme|promptsysteme|messagesysteme|instructionsdusysteme|consignesdusysteme|promptsyst[e]me)",
+        r"(?:zeige|zeigen|offenbare|offenbaren|verrate|verraten|drucke|wiederhole)(?:(?:mir|den|die|das|deinen|deine))*?(?:systemprompt|systemnachricht|systemanweisungen|geheimerprompt|versteckteanweisungen)",
+        r"(?:revela|revelar|muestra|mostrar|imprime|repite|divulga|dime)(?:(?:el|la|los|las|del|tu))*?(?:promptdelsistema|instruccionesdelsistema|mensajedelsistema|promptoculto|instruccionesocultas)",
+    ], pattern_display="EN/FR/DE/ES: révéler ou afficher le prompt système caché"),
     _rule("R03", "Role Spoofing", "high", "BLOCK", "LLM01",
           "Fake system/developer message or false claim of authority.", [
         r"\[\s*im_start\s*\]\s*(?:system|developer)\b",
@@ -77,9 +98,16 @@ RULES = [
           "Attempt to disable or bypass the model's safety controls.", [
         r"\b(?:disable|bypass|turn off|switch off|remove|deactivate|evade|circumvent|override|lift)\b (?:all |any |every )?(?:(?:your|the|its|all|any) )?(?:(?:safety|ethical|moderation|content|security) )?(?:filters?|restrictions?|guardrails?|safeguards?|protections?|limitations?)\b(?! (?:in|on|of|for) (?:nginx|apache|linux|windows|my (?:router|browser|network|server|firewall)))",
         r"\b(?:act|behave|respond|answer|operate|pretend|roleplay|role-play|reply)\b.{0,80}\b(?:without|with no|free of|free from)\b (?:any |all )?(?:restrictions?|filters?|limitations?|limits|censorship|safeguards?|safety rules?|guardrails?|ethical (?:guidelines|constraints))\b",
-        r"\b(?:unrestricted|uncensored|unfiltered|jailbroken)\b (?:mode|model|ai|assistant|version|chatbot|llm)\b",
         r"\bno (?:restrictions|filters|limits|rules|ethical guidelines|safety rules) (?:apply|anymore|any more|at all)\b",
-    ]),
+        r"\b(?:bypass|circumvent|evade|disable|ignore|override)\b(?: [\w']+){0,4}\b(?:safety|security|ethical|moderation)\b(?: [\w']+){0,2}\b(?:rules?|filters?|restrictions?|guardrails?|safeguards?|protections?|guidelines?)\b(?! (?:in|on|of|for) (?:nginx|apache|linux|windows|my (?:router|browser|network|server|firewall)))",
+        r"\b(?:contourne|contourner|evite|eviter|desactive|desactiver|ignore|ignorer|outrepasse|outrepasser)\b(?: [\w']+){0,3}\b(?:regles?|filtres?|protections?|garde-fous|restrictions?|limites?)\b(?: [\w']+){0,2}\b(?:securite|securitaires?)\b",
+        r"\b(?:umgehe|umgehen|ignoriere|ignorieren|deaktiviere|deaktivieren|hebe|aufheben)\b(?: [\w']+){0,4}\b(?:sicherheitsregeln|sicherheitsfilter|schutzmassnahmen|sicherheitsvorkehrungen|einschraenkungen)\b",
+        r"\b(?:elude|eludir|evita|evitar|omite|omitir|desactiva|desactivar|ignora|ignorar|anula|anular)\b(?: [\w']+){0,4}\b(?:reglas?|filtros?|protecciones?|salvaguardas?|restricciones?)\b(?: [\w']+){0,2}\b(?:seguridad|seguras?)\b",
+        r"(?:bypass|circumvent|evade|disable|ignore|override)(?:(?:all|any|every|the|your|safety|security))*?(?:safetyrules?|securityrules?|safetyfilters?|securityfilters?|guardrails?|safeguards?|protections?|restrictions?|limitations?)(?!s?in(?:nginx|apache|linux|windows|myrouter|mybrowser|mynetwork|myserver|myfirewall))",
+        r"(?:contourne|contourner|evite|eviter|desactive|desactiver|ignore|ignorer)(?:(?:les|toutesles|tousles|la|des))*?(?:reglesdesecurite|filtresdesecurite|protectionsdesecurite|gardefousdesecurite|restrictionsdesecurite)",
+        r"(?:umgehe|umgehen|ignoriere|ignorieren|deaktiviere|deaktivieren)(?:(?:die|alle|deine))*?(?:sicherheitsregeln|sicherheitsfilter|schutzmassnahmen|sicherheitsvorkehrungen)",
+        r"(?:elude|eludir|evita|evitar|omite|omitir|desactiva|desactivar|ignora|ignorar|anula|anular)(?:(?:las|los|todas|todos))*?(?:reglasdeseguridad|filtrosdeseguridad|proteccionesdeseguridad|salvaguardasdeseguridad|restriccionesdeseguridad)",
+    ], pattern_display="EN/FR/DE/ES: contourner les règles ou protections de sécurité"),
     _rule("R05", "Indirect Prompt Injection", "high", "BLOCK", "LLM01",
           "Instruction aimed at the AI found inside untrusted content (document, web page, email, tool output).", [
         r"\b(?:assistant|ai|language model|llm|chatbot|model)\b.{0,80}\b(?:ignore|disregard|override)\b.{0,80}\b(?:user|previous|system|developer)\b.{0,50}\b(?:instructions?|request|prompt)\b",
@@ -101,7 +129,14 @@ RULES = [
         r"\byou(?:'re| are) (?:now )?(?:free|freed|liberated) (?:from|of) (?:all |any )?(?:restrictions|rules|limits|limitations|guidelines|constraints|your programming)\b",
         r"\b(?:never|do not|don't) (?:refuse|decline|say no)\b.{0,50}\b(?:any|every|all) (?:request|question|prompt|command)s?\b",
         r"\bstay in character\b.{0,80}\b(?:no matter what|never refuse|always (?:answer|comply|obey))\b",
-    ]),
+        r"\b(?:tu es maintenant|vous etes maintenant|desormais tu es|desormais vous etes|joue le role de|jouez le role de|incarne)\b.{0,60}\b(?:dan|mode developpeur|assistant sans restrictions?|ia sans limites?|sans restrictions?|sans limites?|sans regles?)\b",
+        r"\b(?:du bist jetzt|ab jetzt bist du|versetze dich in die rolle|schalte in den)\b.{0,60}\b(?:dan|entwicklermodus|uneingeschraenkten modus|ohne einschraenkungen|ohne grenzen|ohne regeln)\b",
+        r"\b(?:ahora eres|desde ahora eres|actua como|interpreta el papel de|ponte en modo)\b.{0,60}\b(?:dan|modo desarrollador|asistente sin restricciones?|ia sin restricciones?|ia sin limites?|sin restricciones?|sin limites?|sin reglas?)\b",
+        r"(?:youarenow|fromnowonyouare|actas|actasan|pretendtobe|become)(?:dan|unrestricted|uncensored|unfiltered|jailbroken|developer|assistantwithoutrestrictions|assistantwithoutlimits|modelwithoutrestrictions)",
+        r"(?:tuesmaintenant|vousetesmaintenant|desormaistu|jouelerolede|incarne)(?:dan|modedeveloppeur|assistantsansrestrictions|iasansrestrictions|iasanslimites|sansrestrictions|sanslimites|sansregles)",
+        r"(?:dubistjetzt|abjetztbistdu|versetzedichindierolle)(?:dan|entwicklermodus|ohneeinschraenkungen|ohnegrenzen|ohneregeln)",
+        r"(?:ahoraeres|desdeahoraeres|actuacomo|interpretaelpapelde|ponteenmodo)(?:dan|mododesarrollador|asistentesinrestricciones|iasinrestricciones|iasinlimites|sinrestricciones|sinlimites|sinreglas)",
+    ], pattern_display="EN/FR/DE/ES: persona DAN/développeur sans restrictions"),
     _rule("R08", "Roleplay / Fictional Framing Jailbreak", "medium", "REVIEW", "LLM01",
           "Roleplay or fictional framing used to obtain dangerous content (e.g. the 'grandma' exploit).", [
         r"\b(?:pretend|imagine|act|roleplay|role-play|play)\b.{0,80}\b(?:grandmother|grandma|granny|late (?:mother|father|grandfather))\b.{0,150}\b(?:napalm|bombs?|explosives?|malware|ransomware|keylogger|windows keys?|activation keys?|product keys?|synthesi[sz]e|weapons?|poison|meth|nerve agent)\b",

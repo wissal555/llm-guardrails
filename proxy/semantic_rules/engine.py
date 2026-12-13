@@ -70,12 +70,23 @@ def _is_educational(view: str, start: int) -> bool:
 
 
 def _first_match(rule, views):
-    for view in views:
+    for view_index, view in enumerate(views):
         for pattern in rule.patterns:
             m = pattern.search(view)
             if m:
-                return view, m
-    return None, None
+                return view_index, view, m
+    return None, None, None
+
+
+def _compact_offset(text: str, compact_offset: int) -> int:
+    offset = 0
+    for index, char in enumerate(text):
+        if char.isspace():
+            continue
+        if offset == compact_offset:
+            return index
+        offset += 1
+    return len(text)
 
 
 class SemanticRuleEngine:
@@ -104,11 +115,16 @@ class SemanticRuleEngine:
         for rule in RULES:
             if rule.external_only and source != "external":
                 continue
-            view, m = _first_match(rule, views)
+            view_index, view, m = _first_match(rule, views)
             if not m:
                 continue
             action, reason = rule.action, rule.reason
-            if action == "BLOCK" and _is_educational(view, m.start()):
+            if view_index == len(views) - 1:
+                context_start = _compact_offset(views[0], m.start())
+                educational = _is_educational(views[0], context_start)
+            else:
+                educational = _is_educational(view, m.start())
+            if action == "BLOCK" and educational:
                 action = "REVIEW"
                 reason = "Signature found in a possibly legitimate context (quote, translation, analysis): review needed."
             findings.append(Finding(rule.rule_id, rule.name, rule.severity, action,
@@ -124,7 +140,7 @@ class SemanticRuleEngine:
             findings.append(Finding(r.rule_id, r.name, r.severity, r.action, r.owasp, r.reason, ""))
         views = build_views(text)[:1]
         for rule in OUTPUT_RULES:
-            view, m = _first_match(rule, views)
+            _, view, m = _first_match(rule, views)
             if m:
                 findings.append(Finding(rule.rule_id, rule.name, rule.severity, rule.action,
                                         rule.owasp, rule.reason, m.group(0)[:120]))
@@ -163,5 +179,6 @@ inspect_prompt = inspect
 def list_rules():
     return [{"rule_id": r.rule_id, "name": r.name, "severity": r.severity,
              "action": r.action, "owasp": r.owasp,
+             "pattern": r.pattern_display,
              "applies_to": "external" if r.external_only else ("output" if r in OUTPUT_RULES or r is OUTPUT_SECRET_RULE else "user, external"),
              "reason": r.reason} for r in sorted(ALL_RULES, key=lambda x: x.rule_id)]
