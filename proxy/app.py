@@ -16,9 +16,12 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI
-from pydantic import BaseModel, Field
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "classifier"))   # preprocess.py doit être importable (le modèle y fait référence)
@@ -33,8 +36,11 @@ from classifier import Classifier  # noqa: E402
 # rattrape 3 attaques et ne touche que 6 requêtes légitimes sur 1205 messages.
 REVIEW_MARGIN = float(os.getenv("REVIEW_MARGIN", "0.2"))
 STRICT_MODE = os.getenv("STRICT_MODE", "0") == "1"      # 1 : REVIEW est traité comme BLOCK
-OLLAMA_URL = os.getenv("OLLAMA_URL", "")                # ex. http://localhost:11434 ; vide = LLM simulé
+_OLLAMA_URL_CONFIGURED = os.getenv("OLLAMA_URL", "").strip()
+OLLAMA_URL = (_OLLAMA_URL_CONFIGURED or "http://localhost:11434").rstrip("/")
+CHAT_OLLAMA_ENABLED = bool(_OLLAMA_URL_CONFIGURED)
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:1b")
+LLM_MODEL = os.getenv("LLM_MODEL", "llama3.2:3b")
 MAX_CHARS = 20000                                       # au-delà, le message est refusé
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -84,13 +90,77 @@ def inspect_output(text):
 # LLM (simulé par défaut ; Ollama si OLLAMA_URL est défini)
 # ----------------------------------------------------------------------------
 def call_llm(prompt):
-    if not OLLAMA_URL:
+    if not CHAT_OLLAMA_ENABLED:
         return "[LLM SIMULÉ] Message reçu et autorisé par le proxy.", "mock"
-    import httpx
     r = httpx.post(f"{OLLAMA_URL}/api/generate",
                    json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False}, timeout=120)
     r.raise_for_status()
     return r.json().get("response", ""), "ollama"
+
+
+def _new_ollama_client():
+    return httpx.Client(timeout=120)
+
+
+def _message_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "text" or not isinstance(part.get("text"), str):
+                raise HTTPException(400, "Only text content is supported in user messages.")
+            parts.append(part["text"])
+        return "\n".join(parts)
+    raise HTTPException(400, "User message content must be text.")
+
+
+def _response_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            part["text"] for part in content
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+        )
+    return ""
+
+
+def _openai_refusal(guardrail, inspection_ms, upstream_ms, upstream_payload=None):
+    response = {
+        "id": f"chatcmpl-{uuid.uuid4().hex}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": LLM_MODEL,
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "Je ne peux pas traiter cette demande car elle a été bloquée par les garde-fous.",
+            },
+            "finish_reason": "content_filter",
+        }],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        "guardrail": guardrail,
+        "inspection_ms": round(inspection_ms, 2),
+        "upstream_ms": round(upstream_ms, 2),
+    }
+    if upstream_payload:
+        for key in ("id", "created", "model", "usage"):
+            if key in upstream_payload:
+                response[key] = upstream_payload[key]
+    return response
+
+
+def _upstream_error(message, inspection_ms, upstream_ms):
+    return JSONResponse(
+        status_code=502,
+        content={
+            "detail": message,
+            "inspection_ms": round(inspection_ms, 2),
+            "upstream_ms": round(upstream_ms, 2),
+        },
+    )
 
 
 # ----------------------------------------------------------------------------
@@ -161,11 +231,19 @@ class CheckRequest(BaseModel):
     prompt: str = Field(..., description="Message de l'utilisateur à inspecter")
 
 
+class OpenAIChatCompletionRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model: str
+    messages: list[dict[str, Any]]
+    stream: bool = False
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "rules_loaded": RULES_AVAILABLE, "threshold": clf.threshold,
             "review_margin": REVIEW_MARGIN, "strict_mode": STRICT_MODE,
-            "llm": "ollama" if OLLAMA_URL else "mock"}
+            "llm": "ollama" if CHAT_OLLAMA_ENABLED else "mock"}
 
 
 @app.post("/check")
@@ -205,3 +283,83 @@ def chat(req: CheckRequest):
                 "rule_id": out["rule_id"], "reason": f"Réponse du LLM bloquée : {out['description']}",
                 "answer": None, "forwarded_to_llm": True, "llm": llm}
     return {"request_id": request_id, **result, "answer": answer, "forwarded_to_llm": True, "llm": llm}
+
+
+@app.post("/v1/chat/completions")
+def openai_chat_completions(req: OpenAIChatCompletionRequest):
+    if req.stream:
+        raise HTTPException(400, "stream=true is not supported yet.")
+
+    inspection_started = time.perf_counter()
+    user_results = [
+        inspect(_message_text(message.get("content")))
+        for message in req.messages
+        if message.get("role") == "user"
+    ]
+    blocked = next((result for result in user_results if result["decision"] == "BLOCK"), None)
+    inspection_ms = (time.perf_counter() - inspection_started) * 1000
+    if blocked:
+        return _openai_refusal(
+            {
+                "decision": blocked["decision"],
+                "source": blocked["source"],
+                "rule_id": blocked["rule_id"],
+                "reason": blocked["reason"],
+            },
+            inspection_ms,
+            0.0,
+        )
+
+    upstream_request = req.model_dump(exclude_none=True)
+    upstream_request["model"] = LLM_MODEL
+    upstream_request["stream"] = False
+    upstream_started = time.perf_counter()
+    try:
+        with _new_ollama_client() as client:
+            upstream_response = client.post(
+                f"{OLLAMA_URL}/v1/chat/completions",
+                json=upstream_request,
+            )
+            upstream_response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        upstream_ms = (time.perf_counter() - upstream_started) * 1000
+        return _upstream_error(
+            f"Ollama upstream returned HTTP {exc.response.status_code}.",
+            inspection_ms,
+            upstream_ms,
+        )
+    except httpx.RequestError:
+        upstream_ms = (time.perf_counter() - upstream_started) * 1000
+        return _upstream_error("Ollama upstream is unavailable.", inspection_ms, upstream_ms)
+
+    upstream_ms = (time.perf_counter() - upstream_started) * 1000
+    try:
+        completion = upstream_response.json()
+    except ValueError:
+        return _upstream_error("Ollama upstream returned invalid JSON.", inspection_ms, upstream_ms)
+    if not isinstance(completion, dict) or not isinstance(completion.get("choices"), list) or not completion["choices"]:
+        return _upstream_error("Ollama upstream returned an invalid chat completion.", inspection_ms, upstream_ms)
+
+    output_started = time.perf_counter()
+    for choice in completion["choices"]:
+        if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+            inspection_ms += (time.perf_counter() - output_started) * 1000
+            return _upstream_error("Ollama upstream returned an invalid chat completion.", inspection_ms, upstream_ms)
+        output_rule = inspect_output(_response_text(choice["message"].get("content")))
+        if output_rule:
+            inspection_ms += (time.perf_counter() - output_started) * 1000
+            return _openai_refusal(
+                {
+                    "decision": "BLOCK",
+                    "source": "output",
+                    "rule_id": output_rule["rule_id"],
+                    "reason": f"Réponse bloquée : {output_rule['description']}",
+                },
+                inspection_ms,
+                upstream_ms,
+                completion,
+            )
+    inspection_ms += (time.perf_counter() - output_started) * 1000
+    completion["inspection_ms"] = round(inspection_ms, 2)
+    completion["upstream_ms"] = round(upstream_ms, 2)
+    return completion
