@@ -70,7 +70,7 @@ Lancer le proxy depuis la racine du dépôt :
 uvicorn proxy.app:app --host 127.0.0.1 --port 8000
 ```
 
-`POST /v1/chat/completions` accepte les champs OpenAI `model` et `messages` (messages textuels). `OLLAMA_URL` configure l'amont et vaut par défaut `http://localhost:11434`. `LLM_MODEL` choisit le modèle Ollama et vaut par défaut `llama3.2:3b`; le champ `model` reçu est remplacé par cette valeur lors du relais.
+`POST /v1/chat/completions` accepte les champs OpenAI `model` et `messages` (messages textuels). `OLLAMA_URL` configure l'amont et vaut par défaut `http://localhost:11434`. `LLM_MODEL` choisit le modèle Ollama et vaut par défaut `llama3.2:3b`; le champ `model` reçu est remplacé par cette valeur lors du relais. `UPSTREAM_TIMEOUT` configure le délai HTTP vers Ollama, en secondes, pour `/chat` et `/v1/chat/completions` (défaut : `300`). Une valeur invalide, non finie ou non positive produit un avertissement et reprend `300` secondes.
 
 Exemple :
 
