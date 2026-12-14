@@ -1,6 +1,8 @@
 .env
 .ipynb_checkpoints/
 .venv/
+.venv-garak/
+eval/garak/
 *.pyc
 __pycache__/
 training/data/
