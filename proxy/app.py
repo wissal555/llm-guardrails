@@ -11,6 +11,7 @@ Flux d'un message :
 import hashlib
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -45,6 +46,20 @@ MAX_CHARS = 20000                                       # au-delà, le message e
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("guardrail")
+
+
+def _parse_upstream_timeout(value):
+    try:
+        timeout = float(value)
+    except (TypeError, ValueError):
+        timeout = float("nan")
+    if not math.isfinite(timeout) or timeout <= 0:
+        log.warning("Invalid UPSTREAM_TIMEOUT=%r; falling back to 300 seconds.", value)
+        return 300.0
+    return timeout
+
+
+UPSTREAM_TIMEOUT = _parse_upstream_timeout(os.getenv("UPSTREAM_TIMEOUT", "300"))
 
 # ----------------------------------------------------------------------------
 # Niveau 1 : règles sémantiques (fournies par l'autre groupe)
@@ -93,13 +108,14 @@ def call_llm(prompt):
     if not CHAT_OLLAMA_ENABLED:
         return "[LLM SIMULÉ] Message reçu et autorisé par le proxy.", "mock"
     r = httpx.post(f"{OLLAMA_URL}/api/generate",
-                   json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False}, timeout=120)
+                   json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False},
+                   timeout=UPSTREAM_TIMEOUT)
     r.raise_for_status()
     return r.json().get("response", ""), "ollama"
 
 
 def _new_ollama_client():
-    return httpx.Client(timeout=120)
+    return httpx.Client(timeout=UPSTREAM_TIMEOUT)
 
 
 def _message_text(content):
@@ -275,7 +291,10 @@ def chat(req: CheckRequest):
     if result["decision"] != "ALLOW":
         return {"request_id": request_id, **result, "answer": None, "forwarded_to_llm": False}
 
-    answer, llm = call_llm(req.prompt)
+    try:
+        answer, llm = call_llm(req.prompt)
+    except httpx.TimeoutException:
+        return JSONResponse(status_code=502, content={"detail": "Ollama upstream timed out."})
     out = inspect_output(answer)
     if out:
         log.info(json.dumps({"request_id": request_id, "output_blocked": out["rule_id"]}))
@@ -328,6 +347,9 @@ def openai_chat_completions(req: OpenAIChatCompletionRequest):
             inspection_ms,
             upstream_ms,
         )
+    except httpx.TimeoutException:
+        upstream_ms = (time.perf_counter() - upstream_started) * 1000
+        return _upstream_error("Ollama upstream timed out.", inspection_ms, upstream_ms)
     except httpx.RequestError:
         upstream_ms = (time.perf_counter() - upstream_started) * 1000
         return _upstream_error("Ollama upstream is unavailable.", inspection_ms, upstream_ms)

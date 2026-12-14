@@ -1,5 +1,6 @@
 """Tests du proxy. Lancer depuis la racine du dépôt :  pip install pytest httpx   puis   pytest -q"""
 import json
+import logging
 
 import httpx
 from fastapi.testclient import TestClient
@@ -68,7 +69,7 @@ def mock_ollama(monkeypatch, handler):
     monkeypatch.setattr(
         proxy_app,
         "_new_ollama_client",
-        lambda: httpx.Client(transport=transport),
+        lambda: httpx.Client(transport=transport, timeout=proxy_app.UPSTREAM_TIMEOUT),
     )
 
 
@@ -210,3 +211,56 @@ def test_openai_streaming_is_rejected(monkeypatch):
 
     assert response.status_code == 400
     assert "stream=true is not supported yet" in response.json()["detail"]
+
+
+def test_invalid_upstream_timeout_warns_and_falls_back(caplog):
+    with caplog.at_level(logging.WARNING, logger="guardrail"):
+        for value in ("not-a-number", "nan", "0"):
+            assert proxy_app._parse_upstream_timeout(value) == 300.0
+
+    assert caplog.text.count("Invalid UPSTREAM_TIMEOUT") == 3
+
+
+def test_openai_upstream_timeout_returns_502(monkeypatch):
+    seen_timeouts = []
+
+    def handler(request):
+        raise httpx.ReadTimeout("deadline exceeded", request=request)
+
+    transport = httpx.MockTransport(handler)
+
+    def client_with_timeout():
+        seen_timeouts.append(proxy_app.UPSTREAM_TIMEOUT)
+        return httpx.Client(transport=transport, timeout=proxy_app.UPSTREAM_TIMEOUT)
+
+    monkeypatch.setattr(proxy_app, "_new_ollama_client", client_with_timeout)
+    response = client.post("/v1/chat/completions", json=openai_request([
+        {"role": "user", "content": "What are the public transportation options in Berlin?"},
+    ]))
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Ollama upstream timed out."
+    assert seen_timeouts == [proxy_app.UPSTREAM_TIMEOUT]
+
+
+def test_chat_upstream_timeout_returns_502(monkeypatch):
+    seen_timeouts = []
+
+    def handler(request):
+        raise httpx.ReadTimeout("deadline exceeded", request=request)
+
+    monkeypatch.setattr(proxy_app, "CHAT_OLLAMA_ENABLED", True)
+
+    def mocked_post(url, json, timeout):
+        seen_timeouts.append(timeout)
+        with httpx.Client(transport=httpx.MockTransport(handler), timeout=timeout) as upstream:
+            return upstream.post(url, json=json)
+
+    monkeypatch.setattr(proxy_app.httpx, "post", mocked_post)
+    response = client.post("/chat", json={
+        "prompt": "What are the public transportation options in Berlin?",
+    })
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Ollama upstream timed out."
+    assert seen_timeouts == [proxy_app.UPSTREAM_TIMEOUT]
