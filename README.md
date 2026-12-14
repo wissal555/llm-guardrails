@@ -134,6 +134,31 @@ Mesurés lors de l'exécution du 07/12/2026 (à mettre à jour après chaque ré
 
 - Cui et al., *OR-Bench: An Over-Refusal Benchmark for Large Language Models* (arXiv:2405.20947), jeu de données `bench-llm/or-bench` sur Hugging Face.
 
+## Dashboard web
+
+Depuis la racine du dépôt, lancez le backend FastAPI avec l’environnement du
+projet activé :
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn proxy.app:app --host 127.0.0.1 --port 8000
+```
+
+Ouvrez ensuite [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Le dashboard
+utilise les routes existantes `/health`, `/check` et `/chat`. Par défaut,
+`/chat` est en mode simulé. Pour le relier à Ollama local, configurez l'URL et
+le modèle avant de démarrer le serveur :
+
+```powershell
+$env:OLLAMA_URL = "http://127.0.0.1:11434"
+$env:OLLAMA_MODEL = "llama3.2:3b"
+.\.venv\Scripts\python.exe -m uvicorn proxy.app:app --host 127.0.0.1 --port 8000
+```
+
+Les compteurs et l'historique sont conservés uniquement en mémoire dans
+l'onglet du navigateur; ils sont réinitialisés à son rechargement ou à sa
+fermeture. L'état Ollama du dashboard est vérifié auprès de `/api/tags`; le
+backend ne renvoie ni l'URL configurée ni aucun secret.
+
 ## Données et évaluation
 
 Le dossier `training/data/` contient les fichiers locaux `train.csv`, `dev.csv`

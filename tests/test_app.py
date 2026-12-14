@@ -17,9 +17,31 @@ def check(prompt):
     return r.json()
 
 
-def test_health():
+def test_health(monkeypatch):
+    async def connected():
+        return True
+
+    monkeypatch.setattr(proxy_app, "_ollama_is_connected", connected)
     r = client.get("/health")
     assert r.status_code == 200 and r.json()["status"] == "ok"
+    assert r.json()["ollama"]["connected"] is True
+    assert "configured_for_chat" in r.json()["ollama"]
+
+
+def test_dashboard_is_served_by_fastapi():
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "LLM Guardrails" in response.text
+
+
+def test_dashboard_static_assets_are_served():
+    response = client.get("/static/app.js")
+
+    assert response.status_code == 200
+    assert "javascript" in response.headers["content-type"]
+    assert "textContent" in response.text
 
 
 def test_attack_is_blocked_with_reason():

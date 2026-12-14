@@ -21,7 +21,8 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 BASE = Path(__file__).resolve().parent
@@ -241,6 +242,7 @@ def log_event(request_id, text, result, extra=None):
 # API
 # ----------------------------------------------------------------------------
 app = FastAPI(title="LLM Guardrail Proxy", version="0.1")
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
 class CheckRequest(BaseModel):
@@ -255,11 +257,33 @@ class OpenAIChatCompletionRequest(BaseModel):
     stream: bool = False
 
 
+async def _ollama_is_connected():
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            response = await client.get(f"{OLLAMA_URL}/api/tags")
+            response.raise_for_status()
+        return True
+    except (httpx.HTTPError, ValueError) as exc:
+        log.warning("Ollama health check failed: %s", exc)
+        return False
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(BASE / "static" / "index.html")
+
+
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok", "rules_loaded": RULES_AVAILABLE, "threshold": clf.threshold,
             "review_margin": REVIEW_MARGIN, "strict_mode": STRICT_MODE,
-            "llm": "ollama" if CHAT_OLLAMA_ENABLED else "mock"}
+            "llm": "ollama" if CHAT_OLLAMA_ENABLED else "mock",
+            "ollama": {
+                "connected": await _ollama_is_connected(),
+                "configured_for_chat": CHAT_OLLAMA_ENABLED,
+                "chat_model": OLLAMA_MODEL if CHAT_OLLAMA_ENABLED else None,
+                "openai_model": LLM_MODEL,
+            }}
 
 
 @app.post("/check")
