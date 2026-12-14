@@ -4,3 +4,5 @@ numpy
 scipy
 fastapi
 uvicorn
+httpx==0.29.0
+pytest==9.2.0

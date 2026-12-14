@@ -1,4 +1,4 @@
-﻿# LLM Guardrails
+# LLM Guardrails
 
 Proxy de sécurité placé devant un LLM : il inspecte chaque requête, bloque les attaques (injection de prompt, jailbreak) et laisse passer les requêtes légitimes, y compris les requêtes complexes ou sur des sujets sensibles. Quand une requête est bloquée, le proxy affiche la règle ou la décision qui a déclenché le blocage.
 
@@ -133,3 +133,23 @@ Mesurés lors de l'exécution du 07/12/2026 (à mettre à jour après chaque ré
 ## Références
 
 - Cui et al., *OR-Bench: An Over-Refusal Benchmark for Large Language Models* (arXiv:2405.20947), jeu de données `bench-llm/or-bench` sur Hugging Face.
+
+## Données et évaluation
+
+Le dossier `training/data/` contient les fichiers locaux `train.csv`, `dev.csv`
+et `test.csv`; il est ignoré par Git et n'est pas versionné. L'emplacement
+permettant d'obtenir ces données sera précisé par le mainteneur.
+
+Depuis la racine du dépôt, avec l'environnement virtuel du projet activé :
+
+```powershell
+$env:PYTHONPATH = "proxy"
+python eval/evaluate_test_split.py
+python eval/evaluate_test_split.py --split validation
+python eval/measure_latency.py http://127.0.0.1:8000
+```
+
+Le premier script évalue par défaut le split test figé dans
+`eval/split_ids.csv`; le second mesure `/check` après échauffement. La méthode,
+les résultats et les limites sont décrits dans
+[docs/evaluation.md](docs/evaluation.md).
